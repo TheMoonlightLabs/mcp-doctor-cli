@@ -7,8 +7,7 @@ function mapSeverityToSarifLevel(severity) {
 }
 
 export function toSarif(auditResult, targetLabel = 'mcp-server') {
-  const rawLabel = typeof targetLabel === 'string' && targetLabel.trim() !== '' ? targetLabel.trim() : 'mcp-server';
-  const artifactUri = encodeURI(rawLabel.replace(/\\/g, '/'));
+  const artifactUri = typeof targetLabel === 'string' && targetLabel.trim() !== '' ? targetLabel : 'mcp-server';
 
   const rules = Object.values(RULES).map((rule) => ({
     id: rule.id,
@@ -52,7 +51,7 @@ export function toSarif(auditResult, targetLabel = 'mcp-server') {
   });
 
   return {
-    $schema: 'https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json',
+    $schema: 'https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json',
     version: '2.1.0',
     runs: [
       {
