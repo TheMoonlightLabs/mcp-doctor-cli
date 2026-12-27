@@ -64,9 +64,17 @@ export async function probeMcpServer({
   let completed = false;
   let unexpectedExit = false;
 
+  const safeEnv = {
+    PATH: process.env.PATH || '',
+    HOME: process.env.HOME || '',
+    LANG: process.env.LANG || 'C.UTF-8',
+    NODE_ENV: process.env.NODE_ENV || 'production',
+    ...env,
+  };
+
   const child = spawn(command, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, ...env },
+    env: safeEnv,
     detached: process.platform !== 'win32',
   });
 
@@ -204,8 +212,14 @@ export async function probeMcpServer({
       }
     };
 
+    const MAX_BUFFER_BYTES = 2 * 1024 * 1024;
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
+      if (stdoutBuffer.length + chunk.length > MAX_BUFFER_BYTES) {
+        error = 'stdout exceeded 2 MiB buffer limit';
+        finish();
+        return;
+      }
       stdoutBuffer += chunk;
       let newlineIdx;
       while ((newlineIdx = stdoutBuffer.indexOf('\n')) !== -1) {
@@ -218,6 +232,10 @@ export async function probeMcpServer({
 
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk) => {
+      if (stderrBuffer.length + chunk.length > MAX_BUFFER_BYTES) {
+        stderrBuffer = stderrBuffer.slice(-65536);
+        return;
+      }
       stderrBuffer += chunk;
       let newlineIdx;
       while ((newlineIdx = stderrBuffer.indexOf('\n')) !== -1) {
