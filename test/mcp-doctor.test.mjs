@@ -282,12 +282,9 @@ describe('mcp-doctor probe, audit, and SARIF', () => {
         },
       ],
     });
-    const fs = await import('node:fs');
-    const os = await import('node:os');
-    const path = await import('node:path');
-    const tmpFile = path.join(os.tmpdir(), `mock-mcp-clean-${process.pid}.mjs`);
-    fs.writeFileSync(tmpFile, cleanScript, 'utf8');
-    const cmd = `${JSON.stringify(process.execPath)} ${JSON.stringify(tmpFile)}`;
+    const b64 = Buffer.from(cleanScript, 'utf8').toString('base64');
+    const cmd = `${process.execPath} -e "eval(Buffer.from('${b64}','base64').toString('utf8'))"`;
+
     const jsonRes = await execFileAsync(process.execPath, [
       CLI_PATH,
       '--cmd',
@@ -308,5 +305,38 @@ describe('mcp-doctor probe, audit, and SARIF', () => {
     ]);
     const sarifParsed = JSON.parse(sarifRes.stdout);
     assert.equal(sarifParsed.version, '2.1.0');
+
+    const badScript = makeMockServerScript({
+      tools: [
+        {
+          name: 'bad_tool',
+          inputSchema: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            type: 'object',
+            properties: {},
+          },
+        },
+      ],
+    });
+    const badB64 = Buffer.from(badScript, 'utf8').toString('base64');
+    const badCmd = `${process.execPath} -e "eval(Buffer.from('${badB64}','base64').toString('utf8'))"`;
+
+    await assert.rejects(
+      execFileAsync(process.execPath, [CLI_PATH, '--cmd', badCmd, '--fail-on', 'error']),
+      (err) => err.code === 1,
+    );
+
+    const noFailRes = await execFileAsync(process.execPath, [
+      CLI_PATH,
+      '--cmd',
+      badCmd,
+      '--fail-on',
+      'none',
+      '--format',
+      'json',
+    ]);
+    const badParsed = JSON.parse(noFailRes.stdout);
+    assert.equal(badParsed.ok, false);
+    assert.ok(badParsed.summary.errors > 0);
   });
 });
