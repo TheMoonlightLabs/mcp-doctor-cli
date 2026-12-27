@@ -49,114 +49,57 @@ export const RULES = {
   },
 };
 
-function formatCompositionPath(segments) {
-  let out = '$';
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i];
-    out += typeof seg === 'number' ? `[${seg}]` : `.${seg}`;
+function findCompositionKeywords(schema, path = '$', visited = new WeakSet(), matches = []) {
+  if (!schema || typeof schema !== 'object') return matches;
+  if (visited.has(schema)) return matches;
+  visited.add(schema);
+
+  if (Array.isArray(schema)) {
+    schema.forEach((item, idx) => {
+      findCompositionKeywords(item, `${path}[${idx}]`, visited, matches);
+    });
+    return matches;
   }
-  return out;
+
+  for (const keyword of ['oneOf', 'anyOf', 'allOf']) {
+    if (Object.hasOwn(schema, keyword)) {
+      matches.push(`${path}.${keyword}`);
+    }
+  }
+
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === 'oneOf' || key === 'anyOf' || key === 'allOf') {
+      findCompositionKeywords(value, `${path}.${key}`, visited, matches);
+    } else if (value && typeof value === 'object') {
+      findCompositionKeywords(value, `${path}.${key}`, visited, matches);
+    }
+  }
+
+  return matches;
 }
 
-function analyzeInputSchema(schema) {
-  const compositionHits = [];
-  const missingProps = [];
-  if (!schema || typeof schema !== 'object') {
-    return { compositionHits, missingProps };
-  }
+function findMissingPropertyDescriptions(schema, prefix = '', visited = new WeakSet(), missing = []) {
+  if (!schema || typeof schema !== 'object') return missing;
+  if (visited.has(schema)) return missing;
+  visited.add(schema);
 
-  const visited = new WeakSet();
-  const pathStack = [];
-
-  function walk(node, propPrefix, inProps) {
-    if (!node || typeof node !== 'object') return;
-    if (visited.has(node)) return;
-    visited.add(node);
-
-    if (Array.isArray(node)) {
-      for (let i = 0; i < node.length; i++) {
-        const item = node[i];
-        if (item && typeof item === 'object') {
-          pathStack.push(i);
-          walk(item, propPrefix, false);
-          pathStack.pop();
+  if (schema.properties && typeof schema.properties === 'object' && !Array.isArray(schema.properties)) {
+    for (const [propName, propSchema] of Object.entries(schema.properties)) {
+      const propPath = prefix ? `${prefix}.${propName}` : propName;
+      if (propSchema && typeof propSchema === 'object' && !Array.isArray(propSchema)) {
+        if (typeof propSchema.description !== 'string' || propSchema.description.trim() === '') {
+          missing.push(propPath);
         }
-      }
-      return;
-    }
-
-    // Check composition keywords without allocating an array per node
-    if (Object.hasOwn(node, 'oneOf')) {
-      pathStack.push('oneOf');
-      compositionHits.push(formatCompositionPath(pathStack));
-      pathStack.pop();
-    }
-    if (Object.hasOwn(node, 'anyOf')) {
-      pathStack.push('anyOf');
-      compositionHits.push(formatCompositionPath(pathStack));
-      pathStack.pop();
-    }
-    if (Object.hasOwn(node, 'allOf')) {
-      pathStack.push('allOf');
-      compositionHits.push(formatCompositionPath(pathStack));
-      pathStack.pop();
-    }
-
-    for (const key in node) {
-      if (!Object.hasOwn(node, key)) continue;
-      const value = node[key];
-      if (!value || typeof value !== 'object') continue;
-
-      if (key === 'properties' && !Array.isArray(value)) {
-        pathStack.push('properties');
-        if (!visited.has(value)) {
-          visited.add(value);
-          // Check composition keywords on properties object itself if any
-          if (Object.hasOwn(value, 'oneOf')) {
-            pathStack.push('oneOf');
-            compositionHits.push(formatCompositionPath(pathStack));
-            pathStack.pop();
-          }
-          if (Object.hasOwn(value, 'anyOf')) {
-            pathStack.push('anyOf');
-            compositionHits.push(formatCompositionPath(pathStack));
-            pathStack.pop();
-          }
-          if (Object.hasOwn(value, 'allOf')) {
-            pathStack.push('allOf');
-            compositionHits.push(formatCompositionPath(pathStack));
-            pathStack.pop();
-          }
-          for (const propName in value) {
-            if (!Object.hasOwn(value, propName)) continue;
-            const propSchema = value[propName];
-            if (!propSchema || typeof propSchema !== 'object') continue;
-            const propPath = propPrefix ? `${propPrefix}.${propName}` : propName;
-            if (!Array.isArray(propSchema)) {
-              if (typeof propSchema.description !== 'string' || propSchema.description.trim() === '') {
-                missingProps.push(propPath);
-              }
-            }
-            pathStack.push(propName);
-            walk(propSchema, propPath, true);
-            pathStack.pop();
-          }
-        }
-        pathStack.pop();
-      } else if (key === 'items') {
-        pathStack.push('items');
-        walk(value, propPrefix ? `${propPrefix}[]` : '[]', inProps);
-        pathStack.pop();
-      } else {
-        pathStack.push(key);
-        walk(value, propPrefix, false);
-        pathStack.pop();
+        findMissingPropertyDescriptions(propSchema, propPath, visited, missing);
       }
     }
   }
 
-  walk(schema, '', true);
-  return { compositionHits, missingProps };
+  if (schema.items && typeof schema.items === 'object') {
+    findMissingPropertyDescriptions(schema.items, prefix ? `${prefix}[]` : '[]', visited, missing);
+  }
+
+  return missing;
 }
 
 export function auditProbeResult(probeResult, options = {}) {
@@ -238,18 +181,16 @@ export function auditProbeResult(probeResult, options = {}) {
       });
     }
 
-    const { compositionHits, missingProps } =
-      inputSchema && typeof inputSchema === 'object'
-        ? analyzeInputSchema(inputSchema)
-        : { compositionHits: [], missingProps: [] };
-
-    if (compositionHits.length > 0) {
-      findings.push({
-        ruleId: 'MCP004',
-        severity: 'warn',
-        tool: toolName,
-        message: `Tool inputSchema uses composition keyword(s) (${compositionHits.join(', ')}), which strict tool-calling APIs often reject or degrade`,
-      });
+    if (inputSchema && typeof inputSchema === 'object') {
+      const compositionHits = findCompositionKeywords(inputSchema);
+      if (compositionHits.length > 0) {
+        findings.push({
+          ruleId: 'MCP004',
+          severity: 'warn',
+          tool: toolName,
+          message: `Tool inputSchema uses composition keyword(s) (${compositionHits.join(', ')}), which strict tool-calling APIs often reject or degrade`,
+        });
+      }
     }
 
     if (!inputSchema || typeof inputSchema !== 'object' || Array.isArray(inputSchema) || inputSchema.type !== 'object') {
@@ -263,6 +204,8 @@ export function auditProbeResult(probeResult, options = {}) {
     }
 
     const missingToolDesc = typeof tool?.description !== 'string' || tool.description.trim() === '';
+    const missingProps =
+      inputSchema && typeof inputSchema === 'object' ? findMissingPropertyDescriptions(inputSchema) : [];
 
     if (missingToolDesc || missingProps.length > 0) {
       const details = [];
