@@ -1,0 +1,23 @@
+{
+  "name": "mcp-doctor",
+  "version": "0.1.0",
+  "description": "Zero-dependency CLI linter and runtime probe for Model Context Protocol (MCP) stdio servers",
+  "type": "module",
+  "bin": {
+    "mcp-doctor": "./bin/mcp-doctor.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "cli",
+    "linter",
+    "sarif"
+  ],
+  "license": "MIT"
+}
