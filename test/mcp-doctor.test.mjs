@@ -204,7 +204,7 @@ describe('mcp-doctor probe, audit, and SARIF', () => {
       assert.ok(['error', 'warning', 'note'].includes(result.level));
       assert.equal(typeof result.ruleId, 'string');
       assert.equal(typeof result.message.text, 'string');
-      assert.equal(result.locations[0].physicalLocation.artifactLocation.uri, 'node ./server.mjs');
+      assert.equal(result.locations[0].physicalLocation.artifactLocation.uri, 'node%20./server.mjs');
     }
   });
 
