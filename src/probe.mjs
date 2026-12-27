@@ -237,15 +237,12 @@ export async function probeMcpServer({
     child.on('close', (code, sig) => {
       exitCode = code;
       signal = sig;
-      flushBuffers();
       if (!settled && !completed) {
         unexpectedExit = true;
         if (!error) {
           const detail = code !== null ? `exit code ${code}` : `signal ${sig}`;
           error = `Server exited unexpectedly before completing ${phase} (${detail})`;
         }
-        finish();
-      } else if (!settled) {
         finish();
       }
     });
