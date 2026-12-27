@@ -84,6 +84,11 @@
       if (totalTokens > maxTokens) findings.push({ ruleId: 'MCP008', severity: 'warn', tool: '(server)', message: `Estimated ${totalTokens} tokens exceeds budget (${maxTokens})` });
       return { totalTokens, findings };
     }
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
     document.getElementById('run').onclick = () => {
       const out = document.getElementById('out');
       try {
@@ -94,11 +99,11 @@
         const warns = res.findings.filter(f => f.severity === 'warn').length;
         let html = `<div><span class="badge ${errs ? 'error' : 'ok'}">${errs} errors</span><span class="badge warn">${warns} warnings</span><span class="badge ok">~${res.totalTokens} tokens</span></div>`;
         for (const f of res.findings) {
-          html += `<div class="finding"><span class="badge ${f.severity}">${f.ruleId}</span><strong>${f.tool}</strong>: ${f.message}</div>`;
+          html += `<div class="finding"><span class="badge ${escapeHtml(f.severity)}">${escapeHtml(f.ruleId)}</span><strong>${escapeHtml(f.tool)}</strong>: ${escapeHtml(f.message)}</div>`;
         }
         out.innerHTML = html;
       } catch (e) {
-        out.innerHTML = `<span class="badge error">Invalid JSON</span> ${e.message}`;
+        out.innerHTML = `<span class="badge error">Invalid JSON</span> ${escapeHtml(e.message)}`;
       }
     };
   </script>
