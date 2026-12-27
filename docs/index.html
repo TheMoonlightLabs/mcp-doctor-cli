@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>mcp-doctor — Stdio MCP Server Linter & Schema Auditor</title>
+  <style>
+    :root { --bg: #0b0f17; --card: #131a26; --border: #253045; --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff; --err: #f85149; --warn: #d29922; --ok: #3fb950; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 32px 20px 64px; }
+    h1 { font-size: 2rem; margin: 0 0 8px; }
+    .sub { color: var(--muted); margin: 0 0 24px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 20px; }
+    pre, textarea { width: 100%; background: #090d14; color: #c9d1d9; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+    textarea { min-height: 180px; resize: vertical; }
+    button { background: var(--accent); color: #0b0f17; border: 0; border-radius: 8px; padding: 10px 16px; font-weight: 600; cursor: pointer; margin-top: 10px; }
+    button:hover { opacity: 0.9; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; margin-right: 8px; }
+    .error { background: rgba(248,81,73,0.15); color: var(--err); }
+    .warn { background: rgba(210,153,34,0.15); color: var(--warn); }
+    .ok { background: rgba(63,185,80,0.15); color: var(--ok); }
+    .finding { padding: 10px 0; border-bottom: 1px solid var(--border); }
+    .finding:last-child { border-bottom: 0; }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>mcp-doctor</h1>
+    <p class="sub">Zero-dependency CLI &amp; browser auditor for stdio MCP servers — catches stdout JSON-RPC pollution, cold timeouts, strict schema rejections (<code>$schema</code> / <code>oneOf</code>), vague descriptions, and token bloat.</p>
+
+    <div class="card">
+      <strong>Install &amp; Run in CI (SARIF v2.1.0)</strong>
+      <pre>npx mcp-doctor --cmd "node server.js" --format sarif &gt; mcp-doctor.sarif</pre>
+      <p style="margin:8px 0 0;color:var(--muted);font-size:14px;">Source &amp; docs: <a href="https://github.com/TheMoonlightLabs/mcp-doctor-cli">TheMoonlightLabs/mcp-doctor-cli</a></p>
+    </div>
+
+    <div class="card">
+      <strong>Live Browser Schema &amp; Token-Budget Auditor</strong>
+      <p style="color:var(--muted);font-size:14px;margin-top:4px;">Paste a <code>tools/list</code> JSON array (or <code>{"tools":[...]}</code>) to run rules <code>MCP003</code>–<code>MCP008</code> locally in your browser.</p>
+      <textarea id="input">[
+  {
+    "name": "search_docs",
+    "description": "",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "query": { "oneOf": [{ "type": "string" }, { "type": "number" }] }
+      }
+    }
+  }
+]</textarea>
+      <button id="run">Audit tools/list</button>
+      <div id="out" style="margin-top:16px;"></div>
+    </div>
+  </div>
+  <script>
+    function hasCombinator(node) {
+      if (!node || typeof node !== 'object') return false;
+      if ('oneOf' in node || 'anyOf' in node || 'allOf' in node) return true;
+      return Object.values(node).some(v => Array.isArray(v) ? v.some(hasCombinator) : hasCombinator(v));
+    }
+    function auditTools(tools, maxTokens = 4000) {
+      const findings = [];
+      const seen = new Set();
+      let totalTokens = 0;
+      for (const tool of tools) {
+        const name = tool?.name || '(unnamed)';
+        totalTokens += Math.ceil(JSON.stringify(tool).length / 4);
+        if (seen.has(name)) findings.push({ ruleId: 'MCP007', severity: 'error', tool: name, message: `Duplicate tool name "${name}"` });
+        seen.add(name);
+        if (!tool?.description || !String(tool.description).trim()) findings.push({ ruleId: 'MCP006', severity: 'warn', tool: name, message: 'Missing tool description (causes agent step bloat)' });
+        const schema = tool?.inputSchema;
+        if (!schema || typeof schema !== 'object') {
+          findings.push({ ruleId: 'MCP005', severity: 'error', tool: name, message: 'Missing inputSchema object' });
+          continue;
+        }
+        if ('$schema' in schema) findings.push({ ruleId: 'MCP003', severity: 'error', tool: name, message: 'Root $schema field rejected by strict OpenAI/xAI/Claude validators' });
+        if (schema.type !== 'object') findings.push({ ruleId: 'MCP005', severity: 'error', tool: name, message: `inputSchema.type must be "object" (got ${JSON.stringify(schema.type)})` });
+        if (hasCombinator(schema)) findings.push({ ruleId: 'MCP004', severity: 'warn', tool: name, message: 'Contains oneOf/anyOf/allOf which strict tool-calling APIs often reject' });
+      }
+      if (totalTokens > maxTokens) findings.push({ ruleId: 'MCP008', severity: 'warn', tool: '(server)', message: `Estimated ${totalTokens} tokens exceeds budget (${maxTokens})` });
+      return { totalTokens, findings };
+    }
+    document.getElementById('run').onclick = () => {
+      const out = document.getElementById('out');
+      try {
+        const raw = JSON.parse(document.getElementById('input').value);
+        const tools = Array.isArray(raw) ? raw : (raw.tools || []);
+        const res = auditTools(tools);
+        const errs = res.findings.filter(f => f.severity === 'error').length;
+        const warns = res.findings.filter(f => f.severity === 'warn').length;
+        let html = `<div><span class="badge ${errs ? 'error' : 'ok'}">${errs} errors</span><span class="badge warn">${warns} warnings</span><span class="badge ok">~${res.totalTokens} tokens</span></div>`;
+        for (const f of res.findings) {
+          html += `<div class="finding"><span class="badge ${f.severity}">${f.ruleId}</span><strong>${f.tool}</strong>: ${f.message}</div>`;
+        }
+        out.innerHTML = html;
+      } catch (e) {
+        out.innerHTML = `<span class="badge error">Invalid JSON</span> ${e.message}`;
+      }
+    };
+  </script>
+</body>
+</html>
